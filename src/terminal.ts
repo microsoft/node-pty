@@ -201,7 +201,7 @@ export abstract class Terminal implements ITerminal {
     const pairs = [];
 
     for (let i = 0; i < keys.length; i++) {
-      if (keys[i] === undefined) {
+      if (env[keys[i]] === undefined) {
         continue;
       }
       pairs.push(keys[i] + '=' + env[keys[i]]);
