@@ -13,20 +13,19 @@ export interface IEvent<T> {
 }
 
 export class EventEmitter2<T> {
-  private _listeners: Array<IListener<T>> = [];
+  private _listeners: Array<{ listener: IListener<T> }> = [];
   private _event?: IEvent<T>;
 
   public get event(): IEvent<T> {
     if (!this._event) {
       this._event = (listener: (e: T) => any) => {
-        this._listeners.push(listener);
+        const entry = { listener };
+        this._listeners.push(entry);
         const disposable = {
           dispose: () => {
-            for (let i = 0; i < this._listeners.length; i++) {
-              if (this._listeners[i] === listener) {
-                this._listeners.splice(i, 1);
-                return;
-              }
+            const index = this._listeners.indexOf(entry);
+            if (index !== -1) {
+              this._listeners.splice(index, 1);
             }
           }
         };
@@ -39,7 +38,7 @@ export class EventEmitter2<T> {
   public fire(data: T): void {
     const queue: Array<IListener<T>> = [];
     for (let i = 0; i < this._listeners.length; i++) {
-      queue.push(this._listeners[i]);
+      queue.push(this._listeners[i].listener);
     }
     for (let i = 0; i < queue.length; i++) {
       queue[i].call(undefined, data);

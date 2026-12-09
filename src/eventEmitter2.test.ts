@@ -27,4 +27,28 @@ describe('EventEmitter2', () => {
     emitter.fire(2);
     assert.deepEqual(order, [ '1a', '1b', '1c', '2a', '2c' ]);
   });
+
+  it('should dispose only the specified registration of a shared listener', () => {
+    const order: string[] = [];
+    const emitter = new EventEmitter2<void>();
+    const shared = (): void => { order.push('shared'); };
+    emitter.event(shared);
+    emitter.event(() => order.push('other'));
+    const last = emitter.event(shared);
+    last.dispose();
+    emitter.fire();
+    assert.deepEqual(order, ['shared', 'other']);
+  });
+
+  it('should preserve a new registration when an old one is disposed again', () => {
+    const emitter = new EventEmitter2<number>();
+    const received: number[] = [];
+    const listener = (value: number): void => { received.push(value); };
+    const old = emitter.event(listener);
+    old.dispose();
+    emitter.event(listener);
+    old.dispose();
+    emitter.fire(42);
+    assert.deepEqual(received, [42]);
+  });
 });
