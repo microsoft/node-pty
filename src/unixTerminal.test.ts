@@ -440,6 +440,55 @@ if (process.platform !== 'win32') {
             `Leaked ${finalCount - initialCount} kqueue FDs after spawning 20 PTYs (initial: ${initialCount}, final: ${finalCount})`
           );
         });
+        it('should give the child a controlling terminal', (done) => {
+          // Opening /dev/tty fails with ENXIO when there is no controlling terminal
+          const term = new UnixTerminal('/bin/sh', ['-c', 'exec 3</dev/tty && echo CTTY_OK || echo CTTY_MISSING']);
+          let output = '';
+          term.onData(data => output += data);
+          term.onExit(() => {
+            assert.ok(output.includes('CTTY_OK'), `Expected a controlling terminal, got: ${output}`);
+            done();
+          });
+        });
+        it('should not leave spawn-helper waiting when the parent dies right after spawn', async function(): Promise<void> {
+          this.timeout(10000);
+          const marker = `node-pty-orphan-test-${process.pid}-${Date.now()}`;
+          const script = `
+          var pty = require(${JSON.stringify(path.join(__dirname, 'index'))});
+          for (var i = 0; i < 10; i++) {
+            pty.spawn('/bin/sh', ['-c', 'sleep 30', ${JSON.stringify(marker)}]);
+          }
+          process.kill(process.pid, 'SIGKILL');
+          `;
+          cp.spawnSync(process.execPath, ['-e', script]);
+
+          const findMarked = (): Array<{ pid: number, args: string }> => {
+            const output = cp.execSync('ps -Ao pid=,args=', { encoding: 'utf8' });
+            return output.split('\n')
+              .filter(line => line.includes(marker))
+              .map(line => {
+                const match = line.trim().match(/^(\d+)\s+(.*)$/)!;
+                return { pid: parseInt(match[1]), args: match[2] };
+              });
+          };
+
+          await new Promise(r => setTimeout(r, 1000));
+          const leftover = findMarked();
+          // Whatever the helpers became (sh, sleep), clean them up
+          for (const p of leftover) {
+            try {
+              process.kill(p.pid, 'SIGKILL');
+            } catch {
+              // already gone
+            }
+          }
+          const stuckHelpers = leftover.filter(p => p.args.includes('spawn-helper'));
+          assert.strictEqual(
+            stuckHelpers.length,
+            0,
+            `spawn-helper processes still waiting:\n${stuckHelpers.map(p => p.args).join('\n')}`
+          );
+        });
       }
       it('should handle exec() errors', (done) => {
         const term = new UnixTerminal('/bin/bogus.exe', []);
