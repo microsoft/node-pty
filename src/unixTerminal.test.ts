@@ -471,6 +471,41 @@ if (process.platform !== 'win32') {
           }
         });
       });
+      it('should stop queued writes when the pty fd closes without leaking to a reused fd', async () => {
+        const os = require('os') as typeof import('os');
+        const tmpFile = path.join(os.tmpdir(), `node-pty-fd-reuse-${process.pid}-${Date.now()}.txt`);
+        const origConsoleError = console.error;
+        const errors: unknown[][] = [];
+        console.error = (...args: unknown[]) => {
+          errors.push(args);
+        };
+
+        try {
+          for (let i = 0; i < 10; i++) {
+            const term = new UnixTerminal('/bin/sh', ['-c', 'sleep 0.05']);
+            const closed = new Promise<void>((resolve) => {
+              term.on('close', () => resolve());
+            });
+            term.write('x'.repeat(64 * 1024));
+            term.destroy();
+            await closed;
+
+            const reusedFd = fs.openSync(tmpFile, 'w');
+            await new Promise((r) => setTimeout(r, 15));
+            fs.closeSync(reusedFd);
+            const written = fs.statSync(tmpFile).size;
+            assert.strictEqual(written, 0, `Expected 0 leaked bytes on reused fd, got ${written}`);
+          }
+
+          const ptyWriteErrors = errors.filter((args) => String(args[0]).includes('Unhandled pty write error'));
+          assert.strictEqual(ptyWriteErrors.length, 0, `Unexpected pty write errors: ${JSON.stringify(ptyWriteErrors)}`);
+        } finally {
+          console.error = origConsoleError;
+          if (fs.existsSync(tmpFile)) {
+            fs.unlinkSync(tmpFile);
+          }
+        }
+      });
     });
   });
 }

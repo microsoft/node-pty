@@ -110,6 +110,17 @@ export class UnixTerminal extends Terminal {
       this._socket.setEncoding(encoding);
     }
     this._writeStream = new CustomWriteStream(term.fd, (encoding || undefined) as BufferEncoding);
+    // The read socket owns the fd and closes it in _destroy; stop the write stream
+    // and wait for any in-flight fs.write before closing the fd so queued writes
+    // cannot hit EBADF or land on a reused fd number.
+    const socket = this._socket as tty.ReadStream & {
+      // eslint-disable-next-line @typescript-eslint/naming-convention
+      _destroy(err: Error | null, callback: (error: Error | null) => void): void;
+    };
+    const destroySocket = socket._destroy;
+    socket._destroy = (err: Error | null, callback: (error: Error | null) => void): void => {
+      this._writeStream.close(() => destroySocket.call(socket, err, callback));
+    };
 
     // setup
     this._socket.on('error', (err: any) => {
@@ -322,6 +333,9 @@ class CustomWriteStream implements IDisposable {
 
   private readonly _writeQueue: IWriteTask[] = [];
   private _writeImmediate: NodeJS.Immediate | undefined;
+  private _isClosed = false;
+  private _isWriting = false;
+  private readonly _closeCallbacks: Array<() => void> = [];
 
   constructor(
     private readonly _fd: number,
@@ -330,11 +344,30 @@ class CustomWriteStream implements IDisposable {
   }
 
   dispose(): void {
+    this.close();
+  }
+
+  close(callback?: () => void): void {
+    this._isClosed = true;
     clearImmediate(this._writeImmediate);
     this._writeImmediate = undefined;
+    this._writeQueue.length = 0;
+    if (!this._isWriting) {
+      if (callback) {
+        callback();
+      }
+      return;
+    }
+    if (callback) {
+      this._closeCallbacks.push(callback);
+    }
   }
 
   write(data: string | Buffer): void {
+    if (this._isClosed) {
+      return;
+    }
+
     // Writes are put in a queue and processed asynchronously in order to handle
     // backpressure from the kernel buffer.
     const buffer = typeof data === 'string'
@@ -349,24 +382,44 @@ class CustomWriteStream implements IDisposable {
     }
   }
 
+  private _flushCloseCallbacks(): void {
+    while (this._closeCallbacks.length > 0) {
+      const cb = this._closeCallbacks.shift();
+      cb?.();
+    }
+  }
+
   private _processWriteQueue(): void {
     this._writeImmediate = undefined;
 
-    if (this._writeQueue.length === 0) {
+    if (this._isClosed || this._isWriting || this._writeQueue.length === 0) {
       return;
     }
 
     const task = this._writeQueue[0];
+    this._isWriting = true;
 
     // Write to the underlying file descriptor and handle it directly, rather
     // than using the `net.Socket`/`tty.WriteStream` wrappers which swallow and
     // mask errors like EAGAIN and can cause the thread to block indefinitely.
     fs.write(this._fd, task.buffer, task.offset, (err, written) => {
+      this._isWriting = false;
+
+      if (this._isClosed) {
+        this._writeQueue.length = 0;
+        this._flushCloseCallbacks();
+        return;
+      }
+
       if (err) {
         if ('code' in err && err.code === 'EAGAIN') {
           // `setImmediate` is used to yield to the event loop and re-attempt
           // the write later.
           this._writeImmediate = setImmediate(() => this._processWriteQueue());
+        } else if ('code' in err && err.code === 'EIO') {
+          // The pty slave side has closed; stop writing cleanly.
+          this._isClosed = true;
+          this._writeQueue.length = 0;
         } else {
           // Stop processing immediately on unexpected error and log
           this._writeQueue.length = 0;
