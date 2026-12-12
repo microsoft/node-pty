@@ -5,6 +5,7 @@
 
 import * as assert from 'assert';
 import { Terminal } from './terminal';
+import { IProcessEnv } from './interfaces';
 import { Socket } from 'net';
 
 const terminalConstructor = (process.platform === 'win32')
@@ -22,6 +23,9 @@ if (process.platform === 'win32') {
 class TestTerminal extends Terminal {
   public checkType<T>(name: string, value: T, type: string, allowArray: boolean = false): void {
     this._checkType(name, value, type, allowArray);
+  }
+  public parseEnv(env: IProcessEnv): string[] {
+    return this._parseEnv(env);
   }
   protected _write(data: string | Buffer): void {
     throw new Error('Method not implemented.');
@@ -82,6 +86,13 @@ describe('Terminal', () => {
       assert.throws(() => t.checkType('foo', ['test'], 'number', true));
       assert.throws(() => t.checkType('foo', [1], 'object', true));
       assert.throws(() => t.checkType('foo', [{}], 'string', true));
+    });
+  });
+
+  describe('parseEnv', () => {
+    it('should skip variables whose value is undefined', () => {
+      const t = new TestTerminal();
+      assert.deepStrictEqual(t.parseEnv({ FOO: 'bar', GIT_DIR: undefined, EMPTY: '' }), ['FOO=bar', 'EMPTY=']);
     });
   });
 
