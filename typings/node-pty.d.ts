@@ -198,6 +198,12 @@ declare module 'node-pty' {
 
     /**
      * Kills the pty.
+     *
+     * On Unix the signal is sent to the spawned process (`pid`) only, not to its process group or
+     * other descendants, and errors are ignored: an unknown signal name or a process that has
+     * already exited does not throw. To signal the process group of `pid`, call
+     * `process.kill(-pty.pid, signal)`; jobs started by an interactive shell run in their own
+     * process groups and are not reached that way.
      * @param signal The signal to use, defaults to SIGHUP. This parameter is not supported on
      * Windows.
      * @throws Will throw when signal is used on Windows.
