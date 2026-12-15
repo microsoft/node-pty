@@ -223,6 +223,7 @@ export class WindowsPtyAgent {
       });
       this._ptyNative.kill(this._pty, this._useConptyDll);
       this._conoutSocketWorker.dispose();
+      this._inSocket.destroy();
     } else {
       // Close the input write handle to signal the end of session.
       this._inSocket.destroy();

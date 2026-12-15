@@ -322,5 +322,32 @@ if (process.platform === 'win32') {
         });
       });
     });
+
+    describe('input socket (issue #947)', () => {
+      it('should destroy the input socket on kill', function (done) {
+        this.timeout(10000);
+
+        const term = new WindowsPtyAgent(
+          'cmd.exe',
+          '/c pause',
+          Object.keys(process.env).map(k => `${k}=${process.env[k]}`),
+          process.cwd(),
+          80,
+          30,
+          false,
+          false,
+          false
+        );
+
+        term.outSocket.on('ready_datapipe', () => {
+          setTimeout(() => {
+            term.kill();
+            assert.strictEqual(term.inSocket.destroyed, true, 'inSocket should be destroyed after kill');
+            done();
+          }, 100);
+        });
+      });
+
+    });
   });
 }
