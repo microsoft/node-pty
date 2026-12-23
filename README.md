@@ -72,7 +72,6 @@ ptyProcess.write('ls\r');
 - [Enjoy Git](https://github.com/huangcs427/enjoy-git-release): A modern Git client featuring an intuitive user interface, built with Electron, Vue 3, and TypeScript.
 - [Logos](https://github.com/zixiao-labs/logos): A Modern, Lightweight Code Editor, built with Electron, Vue 3, and TypeScript.
 - [NexCode IDE](https://github.com/Hyggshi-OS-project-center/NexCode): A modern code editor with an integrated terminal, developed by Hyggshi OS.
-- [VSNexCode](https://github.com/Hyggshi-OS-project-center/vs-nexcode): An open-source code editor with an integrated terminal, based on Code - OSS.
 
 Do you use node-pty in your application as well? Please open a [Pull Request](https://github.com/Tyriar/node-pty/pulls) to include it here. We would love to have it in our list.
 
