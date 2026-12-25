@@ -209,6 +209,7 @@ export class UnixTerminal extends Terminal {
     self._slave.resume();
 
     self._socket = self._master;
+    self._writeStream = new CustomWriteStream(term.master, (encoding || undefined) as BufferEncoding);
     self._pid = -1;
     self._fd = term.master;
     self._pty = term.pty;
@@ -247,6 +248,11 @@ export class UnixTerminal extends Terminal {
   }
 
   public kill(signal?: string): void {
+    // A terminal created by `open` has no child process, and signalling its pid of
+    // -1 would reach every process the user is allowed to signal.
+    if (this.pid === -1) {
+      return;
+    }
     try {
       process.kill(this.pid, signal || 'SIGHUP');
     } catch (e) { /* swallow */ }
