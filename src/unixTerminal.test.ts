@@ -125,43 +125,86 @@ if (process.platform !== 'win32') {
       });
     });
     describe('signals in parent and child', () => {
-      it('SIGINT - custom in parent and child', done => {
-        // this test is cumbersome - we have to run it in a sub process to
-        // see behavior of SIGINT handlers
+      it('SIGINT - custom in parent and child', function (done) {
+        this.timeout(10000);
+        // Wait for the child to install its handler instead of guessing how
+        // long Node.js startup takes on slower machines.
+        const child = `
+        const watchdog = setTimeout(() => { process.exitCode = 1; }, 5000);
+        process.once('SIGINT', () => {
+          clearTimeout(watchdog);
+          console.log('SIGINT in child');
+        });
+        console.log('child ready');
+        `;
         const data = `
-        var pty = require('./lib/index');
-        process.on('SIGINT', () => console.log('SIGINT in parent'));
-        var ptyProcess = pty.spawn('node', ['-e', 'process.on("SIGINT", ()=>console.log("SIGINT in child"));setTimeout(() => null, 300);'], {
+        const pty = require('./lib/index');
+        let parentSignaled = false;
+        let childExited = false;
+        function finish() {
+          if (parentSignaled && childExited) {
+            clearTimeout(watchdog);
+          }
+        }
+        process.once('SIGINT', () => {
+          console.log('SIGINT in parent');
+          parentSignaled = true;
+          finish();
+        });
+        const ptyProcess = pty.spawn(process.execPath, ['-e', ${JSON.stringify(child)}], {
           name: 'xterm-color',
           cols: 80,
           rows: 30,
           cwd: process.env.HOME,
           env: process.env
         });
-        ptyProcess.on('data', function (data) {
-          console.log(data);
-        });
-        setTimeout(() => null, 500);
-        console.log('ready', ptyProcess.pid);
-        `;
-        const buffer: string[] = [];
-        const p = cp.spawn('node', ['-e', data]);
-        let sub = '';
-        p.stdout.on('data', (data) => {
-          if (!data.toString().indexOf('ready')) {
-            sub = data.toString().split(' ')[1].slice(0, -1);
-            setTimeout(() => {
-              process.kill(parseInt(sub), 'SIGINT');  // SIGINT to child
-              p.kill('SIGINT');                       // SIGINT to parent
-            }, 200);
-          } else {
-            buffer.push(data.toString().replace(/^\s+|\s+$/g, ''));
+        const watchdog = setTimeout(() => {
+          if (!childExited) {
+            ptyProcess.kill('SIGKILL');
+          }
+          process.exitCode = 1;
+        }, 6000);
+        let childOutput = '';
+        let ready = false;
+        ptyProcess.on('data', data => {
+          childOutput += data;
+          if (!ready && /(?:^|\\n)child ready\\r?\\n/.test(childOutput)) {
+            ready = true;
+            console.log('ready', ptyProcess.pid);
           }
         });
-        p.on('close', () => {
-          // handlers in parent and child should have been triggered
-          assert.strictEqual(buffer.indexOf('SIGINT in child') !== -1, true);
-          assert.strictEqual(buffer.indexOf('SIGINT in parent') !== -1, true);
+        ptyProcess.on('exit', (code, signal) => {
+          console.log(childOutput);
+          childExited = true;
+          if (code !== 0 || signal !== 0) {
+            process.exitCode = 1;
+          }
+          finish();
+        });
+        `;
+        let buffer = '';
+        let stderr = '';
+        const p = cp.spawn(process.execPath, ['-e', data]);
+        let signaled = false;
+        p.stdout.on('data', (data) => {
+          buffer += data.toString();
+          // Do not parse the PID before its complete line has arrived.
+          const ready = /(?:^|\n)ready ([1-9]\d*)\r?\n/.exec(buffer);
+          if (!signaled && ready) {
+            signaled = true;
+            process.kill(Number(ready[1]), 'SIGINT');  // SIGINT to child
+            p.kill('SIGINT');                         // SIGINT to parent
+          }
+        });
+        p.stderr.on('data', data => stderr += data.toString());
+        p.on('close', (code, signal) => {
+          // Both handlers must run and both subprocesses must exit normally.
+          assert.strictEqual(code, 0, stderr);
+          assert.strictEqual(signal, null);
+          assert.strictEqual(signaled, true);
+          const lines = buffer.split(/\r?\n/);
+          assert.ok(lines.includes('SIGINT in child'), buffer);
+          assert.ok(lines.includes('SIGINT in parent'), buffer);
           done();
         });
       });
