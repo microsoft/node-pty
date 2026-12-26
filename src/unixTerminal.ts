@@ -209,6 +209,17 @@ export class UnixTerminal extends Terminal {
     self._slave.resume();
 
     self._socket = self._master;
+    self._writeStream = new CustomWriteStream(term.master, (encoding || undefined) as BufferEncoding);
+    // The socket closes the fd when it's destroyed. Wait for a write in flight before
+    // that, otherwise it could end up in another file that reuses the fd. Reads have to
+    // stop first since node throws when data arrives on a destroyed socket, and there is
+    // no public API to do that.
+    const master = self._master;
+    const destroyMaster = master._destroy;
+    master._destroy = (err, callback) => {
+      (master as any)._handle?.readStop?.();
+      self._writeStream.close(() => destroyMaster.call(master, err, callback));
+    };
     self._pid = -1;
     self._fd = term.master;
     self._pty = term.pty;
@@ -247,6 +258,11 @@ export class UnixTerminal extends Terminal {
   }
 
   public kill(signal?: string): void {
+    // A terminal created by `open` has no child process, and signalling its pid of
+    // -1 would reach every process the user is allowed to signal.
+    if (this.pid === -1) {
+      return;
+    }
     try {
       process.kill(this.pid, signal || 'SIGHUP');
     } catch (e) { /* swallow */ }
@@ -322,6 +338,8 @@ class CustomWriteStream implements IDisposable {
 
   private readonly _writeQueue: IWriteTask[] = [];
   private _writeImmediate: NodeJS.Immediate | undefined;
+  private _isClosed: boolean = false;
+  private _closeCallback: (() => void) | undefined;
 
   constructor(
     private readonly _fd: number,
@@ -334,7 +352,26 @@ class CustomWriteStream implements IDisposable {
     this._writeImmediate = undefined;
   }
 
+  /**
+   * Stops writing and calls back when the file descriptor is no longer in use.
+   */
+  close(callback: () => void): void {
+    // The first task is being written unless it's waiting for a retry.
+    const isWriting = this._writeQueue.length > 0 && !this._writeImmediate;
+    this._isClosed = true;
+    this.dispose();
+    if (isWriting) {
+      this._closeCallback = callback;
+    } else {
+      callback();
+    }
+  }
+
   write(data: string | Buffer): void {
+    if (this._isClosed) {
+      return;
+    }
+
     // Writes are put in a queue and processed asynchronously in order to handle
     // backpressure from the kernel buffer.
     const buffer = typeof data === 'string'
@@ -362,6 +399,11 @@ class CustomWriteStream implements IDisposable {
     // than using the `net.Socket`/`tty.WriteStream` wrappers which swallow and
     // mask errors like EAGAIN and can cause the thread to block indefinitely.
     fs.write(this._fd, task.buffer, task.offset, (err, written) => {
+      if (this._isClosed) {
+        this._closeCallback?.();
+        return;
+      }
+
       if (err) {
         if ('code' in err && err.code === 'EAGAIN') {
           // `setImmediate` is used to yield to the event loop and re-attempt

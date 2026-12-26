@@ -112,6 +112,59 @@ if (process.platform !== 'win32') {
         term.slave!.write('slave\n');
         term.master!.write('master\n');
       });
+
+      it('should write to the pty', (done) => {
+        term = UnixTerminal.open({});
+        term.slave!.on('data', (data) => {
+          assert.strictEqual(data, 'master\n');
+          done();
+        });
+        term.write('master\n');
+      });
+
+      it('should not send a signal on kill or destroy', async () => {
+        term = UnixTerminal.open({});
+        const closed = new Promise<void>(resolve => term.master!.once('close', () => resolve()));
+        // Replace process.kill until the pty has closed, a signal sent to pid -1
+        // would reach every process of the user running the tests.
+        const originalKill = process.kill;
+        const pids: number[] = [];
+        process.kill = (pid) => {
+          pids.push(pid);
+          return true;
+        };
+        try {
+          term.kill();
+          term.destroy();
+        } finally {
+          await closed;
+          process.kill = originalKill;
+        }
+        assert.deepStrictEqual(pids, []);
+      });
+
+      it('should keep the fd open until a write in flight is done', async () => {
+        term = UnixTerminal.open({});
+        const closed = new Promise<void>(resolve => term.master!.once('close', () => resolve()));
+        term.write('master\n');
+        term.destroy();
+        // Once the fd is closed, another file can reuse its number and receive the write.
+        assert.doesNotThrow(() => fs.fstatSync(term.fd));
+        await closed;
+      });
+
+      it('should stop reading before it waits for a write in flight', async () => {
+        term = UnixTerminal.open({});
+        const closed = new Promise<void>(resolve => term.master!.once('close', () => resolve()));
+        const reading = new Promise<void>(resolve => term.master!.once('data', () => resolve()));
+        term.slave!.write('slave\n');
+        await reading;
+        // The echo of this write arrives after the master is destroyed, reading it then
+        // is an uncaught error.
+        term.write('master\n');
+        term.destroy();
+        await closed;
+      });
     });
     describe('close', () => {
       const term = new UnixTerminal('node');
