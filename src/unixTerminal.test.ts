@@ -142,6 +142,29 @@ if (process.platform !== 'win32') {
         }
         assert.deepStrictEqual(pids, []);
       });
+
+      it('should keep the fd open until a write in flight is done', async () => {
+        term = UnixTerminal.open({});
+        const closed = new Promise<void>(resolve => term.master!.once('close', () => resolve()));
+        term.write('master\n');
+        term.destroy();
+        // Once the fd is closed, another file can reuse its number and receive the write.
+        assert.doesNotThrow(() => fs.fstatSync(term.fd));
+        await closed;
+      });
+
+      it('should stop reading before it waits for a write in flight', async () => {
+        term = UnixTerminal.open({});
+        const closed = new Promise<void>(resolve => term.master!.once('close', () => resolve()));
+        const reading = new Promise<void>(resolve => term.master!.once('data', () => resolve()));
+        term.slave!.write('slave\n');
+        await reading;
+        // The echo of this write arrives after the master is destroyed, reading it then
+        // is an uncaught error.
+        term.write('master\n');
+        term.destroy();
+        await closed;
+      });
     });
     describe('close', () => {
       const term = new UnixTerminal('node');
