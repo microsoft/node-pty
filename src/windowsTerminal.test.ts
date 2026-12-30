@@ -273,6 +273,46 @@ if (process.platform === 'win32') {
         });
       });
 
+      describe('pause', () => {
+        // Prints more than fits in the first data event
+        const args = ['-e', 'for (let i = 0; i < 5000; i++) console.log(`line${i}#`)'];
+
+        it('should deliver all output when paused while the process exits', function (done) {
+          this.timeout(20000);
+          const term = new WindowsTerminal(process.execPath, args, { useConptyDll });
+          let output = '';
+          term.on('data', (data: string) => output += data);
+          term.once('data', () => {
+            term.pause();
+            // Longer than it takes for the process to exit and the output to be flushed
+            setTimeout(() => term.resume(), 4000);
+          });
+          term.on('exit', () => {
+            assert.ok(output.includes('line4999#'), `Output was truncated to ${output.length} characters`);
+            done();
+          });
+        });
+
+        if (!useConptyDll) {
+          it('should emit exit when killed with unread output after the process exited', function (done) {
+            this.timeout(20000);
+            const term = new WindowsTerminal(process.execPath, args, { useConptyDll });
+            let isKilled = false;
+            term.once('data', () => {
+              term.pause();
+              setTimeout(() => {
+                isKilled = true;
+                term.kill();
+              }, 4000);
+            });
+            term.on('exit', () => {
+              assert.ok(isKilled, 'exit was emitted before the output was read');
+              done();
+            });
+          });
+        }
+      });
+
       describe('Write', () => {
         it('should accept input', function (done) {
           this.timeout(10000);

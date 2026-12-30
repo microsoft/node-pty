@@ -284,6 +284,12 @@ export class WindowsPtyAgent {
     if (this._useConptyDll) {
       return;
     }
+    // Wait for output that the consumer hasn't read yet, e.g. because it called pause(), as
+    // destroying the socket would drop it. kill() clears readable so that it still cleans up.
+    if (this._outSocket.readable && this._outSocket.readableLength > 0) {
+      this._flushDataAndCleanUp();
+      return;
+    }
     this._inSocket.readable = false;
     this._outSocket.readable = false;
     this._outSocket.destroy();
