@@ -35,6 +35,9 @@ export abstract class Terminal implements ITerminal {
   protected _readable: boolean = false;
   protected _writable: boolean = false;
 
+  private _isPaused: boolean = false;
+  private _pipeCount: number | undefined;
+
   protected _internalee: EventEmitter;
   private _flowControlPause: string;
   private _flowControlResume: string;
@@ -123,16 +126,33 @@ export abstract class Terminal implements ITerminal {
 
   /** See stream.Readable.pipe */
   public pipe(dest: any, options: any): any {
+    this._isPaused = false;
+    this._pipeCount = (this._pipeCount ?? 0) + 1;
+    const onUnpipe = (source: any): void => {
+      if (source !== this._socket) {
+        return;
+      }
+      dest.removeListener('unpipe', onUnpipe);
+      this._pipeCount!--;
+      // Node pauses the socket when its last destination goes away, e.g. because it was closed.
+      // Resume it as otherwise data events would stop and the terminal may never exit.
+      if (this._pipeCount === 0 && !this._isPaused) {
+        this._socket.resume();
+      }
+    };
+    dest.on('unpipe', onUnpipe);
     return this._socket.pipe(dest, options);
   }
 
   /** See net.Socket.pause */
   public pause(): Socket {
+    this._isPaused = true;
     return this._socket.pause();
   }
 
   /** See net.Socket.resume */
   public resume(): Socket {
+    this._isPaused = false;
     return this._socket.resume();
   }
 

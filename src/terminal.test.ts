@@ -6,6 +6,7 @@
 import * as assert from 'assert';
 import { Terminal } from './terminal';
 import { Socket } from 'net';
+import { PassThrough } from 'stream';
 
 const terminalConstructor = (process.platform === 'win32')
   ? require('./windowsTerminal').WindowsTerminal
@@ -82,6 +83,53 @@ describe('Terminal', () => {
       assert.throws(() => t.checkType('foo', ['test'], 'number', true));
       assert.throws(() => t.checkType('foo', [1], 'object', true));
       assert.throws(() => t.checkType('foo', [{}], 'string', true));
+    });
+  });
+
+  describe('pipe', () => {
+    let socket: PassThrough;
+    let term: TestTerminal;
+    let output: string;
+
+    beforeEach(() => {
+      socket = new PassThrough();
+      term = new TestTerminal();
+      (term as any)._socket = socket;
+      output = '';
+      term.on('data', data => output += data);
+    });
+
+    function pipeToNewDestination(): PassThrough {
+      const dest = new PassThrough();
+      dest.resume();
+      term.pipe(dest, undefined);
+      return dest;
+    }
+
+    async function closeAndWrite(dest: PassThrough, data: string): Promise<void> {
+      const closed = new Promise(r => dest.once('close', r));
+      dest.destroy();
+      await closed;
+      socket.write(data);
+      await new Promise(r => setTimeout(r, 10));
+    }
+
+    it('should keep emitting data after the last destination is closed', async () => {
+      const dest1 = pipeToNewDestination();
+      const dest2 = pipeToNewDestination();
+      await closeAndWrite(dest1, 'a');
+      assert.equal(output, 'a');
+      await closeAndWrite(dest2, 'b');
+      assert.equal(output, 'ab');
+    });
+    it('should stay paused after the last destination is closed when pause was called', async () => {
+      const dest = pipeToNewDestination();
+      term.pause();
+      await closeAndWrite(dest, 'a');
+      assert.equal(output, '');
+      term.resume();
+      await new Promise(r => setTimeout(r, 10));
+      assert.equal(output, 'a');
     });
   });
 
